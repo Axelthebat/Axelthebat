@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  markdown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check markdown files and local links
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+          import urllib.parse
+
+          root = pathlib.Path(".")
+          md_files = [p for p in sorted(root.rglob("*.md")) if ".git" not in p.parts]
+          errors = []
+          checked = 0
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              for raw in re.findall(r"\]\(([^)]+)\)", text):
+                  target = raw.strip().split()[0].strip("<>") if raw.strip() else ""
+                  parsed = urllib.parse.urlparse(target)
+                  if parsed.scheme or parsed.netloc or target.startswith("#"):
+                      continue
+                  path = urllib.parse.unquote(parsed.path)
+                  if not path:
+                      continue
+                  checked += 1
+                  if path.startswith("/"):
+                      resolved = root / path.lstrip("/")
+                  else:
+                      resolved = md.parent / path
+                  if not resolved.exists():
+                      errors.append(f"{md}: {target}")
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+          print(f"ok: {checked} local links resolve in {len(md_files)} markdown files")
+          PY
